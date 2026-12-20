@@ -1,0 +1,88 @@
+name: Build iOS IPA
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: |
+          xcodebuild -version
+          xcrun --version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Run iOS protocol & firmware unit tests
+        working-directory: ios
+        run: |
+          SIM_ID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)
+          for runtime, devices in sorted(data.get("devices", {}).items(), reverse=True):
+              if "iOS" not in runtime:
+                  continue
+              for d in devices:
+                  if d.get("isAvailable") and "iPhone" in d.get("name", ""):
+                      print(d["udid"])
+                      sys.exit(0)
+          sys.exit(1)
+          ')
+          echo "Using Simulator UDID: $SIM_ID"
+          xcodebuild test \
+            -project NinebotDebugIOS.xcodeproj \
+            -scheme NinebotDebugIOS \
+            -destination "id=$SIM_ID" \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGN_IDENTITY="-"
+
+      - name: Build unsigned Release iOS app (iphoneos arm64)
+        working-directory: ios
+        run: |
+          xcodebuild build \
+            -project NinebotDebugIOS.xcodeproj \
+            -scheme NinebotDebugIOS \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM=""
+
+      - name: Package unsigned IPA
+        working-directory: ios
+        run: |
+          APP_PATH="build/Build/Products/Release-iphoneos/NinebotDebugIOS.app"
+          test -d "$APP_PATH"
+          rm -rf dist Payload
+          mkdir -p dist Payload
+          cp -R "$APP_PATH" Payload/NinebotDebugIOS.app
+          rm -rf Payload/NinebotDebugIOS.app/_CodeSignature Payload/NinebotDebugIOS.app/embedded.mobileprovision
+          file Payload/NinebotDebugIOS.app/NinebotDebugIOS
+          ls -lh Payload/NinebotDebugIOS.app/MZ1_30_DIS_v2_0_4_*.bin
+          zip -qry dist/NinebotDebugIOS-MZ130-unsigned.ipa Payload
+          ls -lh dist/NinebotDebugIOS-MZ130-unsigned.ipa
+          shasum -a 256 dist/NinebotDebugIOS-MZ130-unsigned.ipa > dist/NinebotDebugIOS-MZ130-unsigned.ipa.sha256
+          cat dist/NinebotDebugIOS-MZ130-unsigned.ipa.sha256
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NinebotDebugIOS-MZ130-unsigned-ipa
+          path: |
+            ios/dist/NinebotDebugIOS-MZ130-unsigned.ipa
+            ios/dist/NinebotDebugIOS-MZ130-unsigned.ipa.sha256
+          if-no-files-found: error

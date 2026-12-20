@@ -15,6 +15,13 @@ keystore.properties
 *.apk
 *.aab
 *.ap_
+*.ipa
+
+# iOS / Xcode generated files
+ios/*.xcodeproj/
+ios/dist/
+ios/Payload/
+ios/DerivedData/
 
 # Proprietary or locally obtained firmware
 app/src/main/assets/*.bin
